@@ -115,7 +115,7 @@ Videos often contain confidential information, including what is said and what a
 - [FFmpeg](https://ffmpeg.org).
 - [Homebrew](https://brew.sh).
 
-Each upstream project is governed by its own license.
+Third-party dependencies and models are not covered by this project's license. Each upstream project and model retains its own license, which you must review and comply with.
 
 ## Uninstallation
 
@@ -129,4 +129,4 @@ Do not uninstall FFmpeg or Python if other software depends on them.
 
 ## License
 
-No license has been selected for this repository yet. Public visibility alone does not grant any right to use, copy, modify or redistribute the code.
+VideoAnalyzer is released under the [MIT License](LICENSE). Copyright (c) 2026 Alex Sosa.
