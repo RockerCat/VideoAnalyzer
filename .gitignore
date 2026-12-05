@@ -1,0 +1,57 @@
+# Local model and results
+models/
+results/
+test/
+tmp/
+
+# Generated artifacts
+*.gguf
+*.bin
+*.mp4
+*.mov
+*.m4v
+*.mkv
+*.avi
+*.webm
+*.wav
+*.mp3
+*.m4a
+*.aac
+*.flac
+*.aiff
+*.jpg
+*.jpeg
+*.png
+*.srt
+*.vtt
+transcription.*
+index.csv
+changes.log
+*.zip
+*.log
+frames/
+changes/
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+*.p12
+id_rsa*
+id_ed25519*
+credentials*
+secrets*
+
+# macOS
+.DS_Store
+.AppleDouble
+.Spotlight-V100
+.Trashes
+
+# Local agent configuration and sessions
+.claude/
+.claude-*
+CLAUDE.local.md
+.cursor/
+.aider*

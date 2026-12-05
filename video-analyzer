@@ -1,0 +1,101 @@
+#!/bin/bash
+# video-analyzer - local, privacy-first video analysis (transcription + screenshots).
+# Processing runs entirely on this machine. No file is ever uploaded.
+set -euo pipefail
+umask 077
+
+# Resolve the installation directory, following symlinks.
+SOURCE="${BASH_SOURCE[0]}"
+while [[ -L "$SOURCE" ]]; do
+  DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+  SOURCE="$(readlink "$SOURCE")"
+  [[ "$SOURCE" == /* ]] || SOURCE="$DIR/$SOURCE"
+done
+ROOT="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+
+VERSION="$(tr -d '[:space:]' < "$ROOT/VERSION" 2>/dev/null || true)"
+VERSION="${VERSION:-unknown}"
+MODEL="${VIDEO_ANALYZER_MODEL:-$ROOT/models/ggml-large-v3.bin}"
+RESULTS="${VIDEO_ANALYZER_RESULTS_DIR:-$ROOT/results}"
+
+usage() {
+  cat <<USAGE
+video-analyzer $VERSION - local video transcription and screenshot analysis
+
+Usage:
+  video-analyzer /path/to/video.mp4 [es|en|auto]
+  video-analyzer --help | --version
+
+Language defaults to "auto". Results are written to a new directory under
+$RESULTS
+
+Environment overrides (optional):
+  VIDEO_ANALYZER_MODEL        path to a Whisper GGML model file
+  VIDEO_ANALYZER_RESULTS_DIR  base directory for results
+  VIDEO_ANALYZER_NO_OPEN=1    do not open the results folder in Finder
+USAGE
+}
+
+die() { echo "Error: $*" >&2; exit 1; }
+
+case "${1:-}" in
+  -h|--help) usage; exit 0 ;;
+  --version) echo "video-analyzer $VERSION"; exit 0 ;;
+  "") usage >&2; exit 1 ;;
+esac
+
+VIDEO="$1"
+LANGUAGE="${2:-auto}"
+
+[[ -f "$VIDEO" ]] || die "input file not found: $VIDEO"
+case "$LANGUAGE" in es|en|auto) ;; *) die "invalid language '$LANGUAGE' (use es, en or auto)" ;; esac
+VIDEO="$(cd "$(dirname "$VIDEO")" && pwd)/$(basename "$VIDEO")"
+
+for cmd in ffmpeg ffprobe whisper-cli python3 zip unzip; do
+  command -v "$cmd" >/dev/null 2>&1 || die "missing required command '$cmd'. Run ./install.sh from the project directory."
+done
+[[ -s "$MODEL" ]] || die "Whisper model not found at $MODEL. Run ./install.sh to download it, or set VIDEO_ANALYZER_MODEL."
+
+ffprobe -v error -select_streams v:0 -show_entries stream=codec_type -of csv=p=0 "$VIDEO" 2>/dev/null | grep -q video \
+  || die "no readable video stream in $VIDEO"
+ffprobe -v error -select_streams a:0 -show_entries stream=codec_type -of csv=p=0 "$VIDEO" 2>/dev/null | grep -q audio \
+  || die "no audio stream in $VIDEO; nothing to transcribe"
+
+mkdir -p "$RESULTS"
+OUT="$(mktemp -d "$RESULTS/$(date +%Y%m%d-%H%M%S)-XXXXXX")"
+mkdir "$OUT/frames" "$OUT/changes"
+echo "Results: $OUT"
+
+echo '[1/5] Extracting audio'
+ffmpeg -nostdin -hide_banner -loglevel error -i "$VIDEO" -map 0:a:0 -vn -ar 16000 -ac 1 -c:a pcm_s16le "$OUT/audio.wav"
+
+echo '[2/5] Transcribing'
+whisper-cli -m "$MODEL" -f "$OUT/audio.wav" -l "$LANGUAGE" -otxt -osrt -oj -pp -of "$OUT/transcription"
+
+echo '[3/5] Periodic screenshots (one every 5 seconds)'
+ffmpeg -nostdin -hide_banner -loglevel error -i "$VIDEO" -map 0:v:0 -vf 'fps=1/5:start_time=0' -q:v 2 -start_number 0 "$OUT/frames/frame_%04d.jpg"
+
+echo '[4/5] Visual changes and index'
+ffmpeg -nostdin -hide_banner -loglevel info -i "$VIDEO" -map 0:v:0 -vf "select='gt(scene,0.12)',showinfo" -fps_mode vfr -q:v 2 -start_number 0 "$OUT/changes/change_%04d.jpg" 2> "$OUT/changes.log"
+python3 - "$OUT" <<'PY'
+import csv, pathlib, re, sys
+p=pathlib.Path(sys.argv[1])
+times=re.findall(r'\bn:\s*\d+.*?\bpts_time:\s*([-\d.eE+]+)',(p/'changes.log').read_text())
+changes=sorted((p/'changes').glob('change_*.jpg'))
+if len(times)!=len(changes): raise SystemExit('Visual change index mismatch')
+rows=[(int(f.stem.split('_')[-1])*5,str(f.relative_to(p)),'periodic_approx') for f in (p/'frames').glob('frame_*.jpg')]
+rows += [(float(t),str(f.relative_to(p)),'scene_change') for t,f in zip(times,changes)]
+with (p/'index.csv').open('w',newline='') as f:
+ w=csv.writer(f); w.writerow(['seconds','file','type']); w.writerows(sorted(rows))
+PY
+
+echo '[5/5] Packaging'
+for f in transcription.txt transcription.srt transcription.json index.csv; do
+  [[ -s "$OUT/$f" ]] || die "expected output missing or empty: $f"
+done
+(cd "$OUT" && zip -q -r analysis.zip transcription.txt transcription.srt transcription.json index.csv frames changes && unzip -tq analysis.zip)
+echo "ZIP: $OUT/analysis.zip"
+echo 'Review the content for confidential data before sharing. No file has been uploaded.'
+if [[ -z "${VIDEO_ANALYZER_NO_OPEN:-}" ]] && command -v open >/dev/null 2>&1; then
+  open "$OUT" >/dev/null 2>&1 || true
+fi
